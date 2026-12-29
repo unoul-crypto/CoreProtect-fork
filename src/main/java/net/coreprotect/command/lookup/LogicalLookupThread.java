@@ -312,7 +312,7 @@ public final class LogicalLookupThread implements Runnable {
                 Chat.sendComponent(sender, time + " " + Color.WHITE + "- " + Color.DARK_AQUA + userName + ": " + Color.WHITE, row.message);
                 return;
             case USERNAME:
-                String currentName = UserStatement.getNameByUuid(row.uuid);
+                String currentName = UserStatement.getNameByUuid(connection, row.uuid);
                 if (currentName == null || currentName.isEmpty()) {
                     currentName = row.userName;
                 }

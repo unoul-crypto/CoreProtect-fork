@@ -50,14 +50,10 @@ public final class CraftItemListener extends Queue implements Listener {
             itemId = addPendingItems(ConfigHandler.itemsCreate, loggingItemId, itemStack);
         }
         else if (action == ItemLogger.ITEM_CRAFTED) {
-            List<ItemStack> list = ConfigHandler.itemsCrafted.getOrDefault(loggingItemId, new ArrayList<>());
-            list.add(itemStack);
-            ConfigHandler.itemsCrafted.put(loggingItemId, list);
+            itemId = addPendingItems(ConfigHandler.itemsCrafted, loggingItemId, itemStack);
         }
         else if (action == ItemLogger.ITEM_USED_TO_CRAFT) {
-            List<ItemStack> list = ConfigHandler.itemsUsedToCraft.getOrDefault(loggingItemId, new ArrayList<>());
-            list.add(itemStack);
-            ConfigHandler.itemsUsedToCraft.put(loggingItemId, list);
+            itemId = addPendingItems(ConfigHandler.itemsUsedToCraft, loggingItemId, itemStack);
         }
         else {
             itemId = addPendingItems(ConfigHandler.itemsDestroy, loggingItemId, itemStack);

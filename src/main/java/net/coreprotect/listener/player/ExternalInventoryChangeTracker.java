@@ -392,12 +392,12 @@ public final class ExternalInventoryChangeTracker extends Queue implements Liste
         }
 
         String loggingItemId = user.toLowerCase(Locale.ROOT) + "." + location.getBlockX() + "." + location.getBlockY() + "." + location.getBlockZ();
-        int itemId = getItemId(loggingItemId);
+        int itemId = 0;
         if (!added.isEmpty()) {
-            ConfigHandler.itemsExternalAdd.compute(loggingItemId, (key, items) -> append(items, added));
+            itemId = addPendingItems(ConfigHandler.itemsExternalAdd, loggingItemId, added.toArray(new ItemStack[0]));
         }
         if (!removed.isEmpty()) {
-            ConfigHandler.itemsExternalRemove.compute(loggingItemId, (key, items) -> append(items, removed));
+            itemId = addPendingItems(ConfigHandler.itemsExternalRemove, loggingItemId, removed.toArray(new ItemStack[0]));
         }
         int time = (int) (System.currentTimeMillis() / 1000L) + 1;
         Queue.queueItemTransaction(user, location.clone(), time, 0, itemId);
@@ -427,12 +427,6 @@ public final class ExternalInventoryChangeTracker extends Queue implements Liste
         removed.removeIf(item -> !isValid(item));
         added.removeIf(item -> !isValid(item));
         return new InventoryDelta(removed, added);
-    }
-
-    private static List<ItemStack> append(List<ItemStack> existing, Collection<ItemStack> additions) {
-        List<ItemStack> result = existing == null ? new ArrayList<>() : new ArrayList<>(existing);
-        result.addAll(cloneItems(additions));
-        return result;
     }
 
     private static List<ItemStack> validItems(ItemStack[] contents) {
