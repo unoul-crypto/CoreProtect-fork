@@ -36,6 +36,7 @@ import net.coreprotect.utility.DatabaseUtils;
 import net.coreprotect.utility.EntitySpawnTracking;
 import net.coreprotect.utility.EntityUtils;
 import net.coreprotect.utility.ItemUtils;
+import net.coreprotect.utility.LookupThrottle;
 import net.coreprotect.utility.MaterialUtils;
 import net.coreprotect.utility.StringUtils;
 import net.coreprotect.utility.WorldUtils;
@@ -69,7 +70,10 @@ public final class LogicalLookupThread implements Runnable {
 
     @Override
     public void run() {
-        ConfigHandler.lookupThrottle.put(sender.getName(), new Object[] { true, System.currentTimeMillis() });
+        if (!LookupThrottle.tryAcquire(sender.getName(), 50)) {
+            Chat.sendMessage(sender, Color.DARK_AQUA + "CoreProtect " + Color.WHITE + "- " + Phrase.build(Phrase.DATABASE_BUSY));
+            return;
+        }
         try (Connection connection = Database.getConnection(true); Statement statement = connection == null ? null : connection.createStatement()) {
             if (statement == null) {
                 Chat.sendMessage(sender, Color.DARK_AQUA + "CoreProtect " + Color.WHITE + "- " + Phrase.build(Phrase.DATABASE_BUSY));
@@ -149,7 +153,7 @@ public final class LogicalLookupThread implements Runnable {
             ErrorReporter.report(e);
         }
         finally {
-            ConfigHandler.lookupThrottle.put(sender.getName(), new Object[] { false, System.currentTimeMillis() });
+            LookupThrottle.release(sender.getName());
         }
     }
 
@@ -213,33 +217,34 @@ public final class LogicalLookupThread implements Runnable {
 
     private static List<Row> load(Statement statement, LogicalTable table, String predicate, int limit) throws Exception {
         List<Row> rows = new ArrayList<>();
+        String userColumn = ConfigHandler.databaseType.getUserColumn() + " AS lookup_user";
         String columns;
         switch (table) {
             case BLOCK:
-                columns = "rowid AS id,time," + ConfigHandler.databaseType.getUserColumn() + ",wid,x,y,z,action,type,data,rolled_back";
+                columns = "rowid AS id,time," + userColumn + ",wid,x,y,z,action,type,data,rolled_back";
                 break;
             case CONTAINER:
             case ENTITY_CONTAINER:
-                columns = "rowid AS id,time," + ConfigHandler.databaseType.getUserColumn() + ",wid,x,y,z,action,type,data,amount,metadata,rolled_back";
+                columns = "rowid AS id,time," + userColumn + ",wid,x,y,z,action,type,data,amount,metadata,rolled_back";
                 break;
             case ITEM:
-                columns = "rowid AS id,time," + ConfigHandler.databaseType.getUserColumn() + ",wid,x,y,z,action,type,0 AS data,amount,data AS metadata,rolled_back";
+                columns = "rowid AS id,time," + userColumn + ",wid,x,y,z,action,type,0 AS data,amount,data AS metadata,rolled_back";
                 break;
             case ENTITY_INTERACTION:
-                columns = "rowid AS id,time," + ConfigHandler.databaseType.getUserColumn() + ",wid,x,y,z,action,type,rolled_back";
+                columns = "rowid AS id,time," + userColumn + ",wid,x,y,z,action,type,rolled_back";
                 break;
             case CHAT:
             case COMMAND:
-                columns = "rowid AS id,time," + ConfigHandler.databaseType.getUserColumn() + ",wid,x,y,z,message";
+                columns = "rowid AS id,time," + userColumn + ",wid,x,y,z,message";
                 break;
             case SESSION:
-                columns = "rowid AS id,time," + ConfigHandler.databaseType.getUserColumn() + ",wid,x,y,z,action";
+                columns = "rowid AS id,time," + userColumn + ",wid,x,y,z,action";
                 break;
             case USERNAME:
-                columns = "rowid AS id,time,uuid," + ConfigHandler.databaseType.getUserColumn();
+                columns = "rowid AS id,time,uuid," + userColumn;
                 break;
             case SIGN:
-                columns = "rowid AS id,time," + ConfigHandler.databaseType.getUserColumn() + ",wid,x,y,z,face,line_1,line_2,line_3,line_4,line_5,line_6,line_7,line_8";
+                columns = "rowid AS id,time," + userColumn + ",wid,x,y,z,face,line_1,line_2,line_3,line_4,line_5,line_6,line_7,line_8";
                 break;
             default:
                 throw new IllegalArgumentException("Unsupported logical lookup table");
@@ -251,10 +256,10 @@ public final class LogicalLookupThread implements Runnable {
                 Row row = new Row(table, result.getLong("id"), result.getLong("time"));
                 if (table == LogicalTable.USERNAME) {
                     row.uuid = result.getString("uuid");
-                    row.userName = result.getString(ConfigHandler.databaseType.getUserColumn());
+                    row.userName = result.getString("lookup_user");
                 }
                 else {
-                    row.userId = result.getInt(ConfigHandler.databaseType.getUserColumn());
+                    row.userId = result.getInt("lookup_user");
                     if (table.hasCoordinates()) {
                         row.worldId = result.getInt("wid");
                         row.x = result.getInt("x");
@@ -307,7 +312,7 @@ public final class LogicalLookupThread implements Runnable {
                 Chat.sendComponent(sender, time + " " + Color.WHITE + "- " + Color.DARK_AQUA + userName + ": " + Color.WHITE, row.message);
                 return;
             case USERNAME:
-                String currentName = UserStatement.getNameByUuid(row.uuid);
+                String currentName = UserStatement.getNameByUuid(connection, row.uuid);
                 if (currentName == null || currentName.isEmpty()) {
                     currentName = row.userName;
                 }

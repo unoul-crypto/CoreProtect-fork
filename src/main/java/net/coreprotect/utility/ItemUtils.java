@@ -709,7 +709,8 @@ public class ItemUtils {
                 return "";
             }
 
-            String displayName = item.hasItemMeta() && item.getItemMeta().hasDisplayName() ? item.getItemMeta().getDisplayName() : "";
+            ItemMeta itemMeta = item.hasItemMeta() ? item.getItemMeta() : null;
+            String displayName = itemMeta == null ? "" : getItemDisplayName(itemMeta);
             StringBuilder message = new StringBuilder(Color.ITALIC + displayName + Color.GREY);
 
             List<String> enchantments = ItemMetaHandler.getEnchantments(item, displayName);
@@ -734,6 +735,14 @@ public class ItemUtils {
             ErrorReporter.report(e, ConfigHandler.EDITION_BRANCH.contains("-dev"));
             return "";
         }
+    }
+
+    private static String getItemDisplayName(ItemMeta itemMeta) {
+        if (itemMeta.hasDisplayName()) {
+            return itemMeta.getDisplayName();
+        }
+
+        return BukkitAdapter.ADAPTER.getItemName(itemMeta);
     }
 
     public static Map<Integer, Object> serializeItemStackLegacy(ItemStack itemStack, String faceData, int slot) {

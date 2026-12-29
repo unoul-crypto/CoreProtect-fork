@@ -39,27 +39,31 @@ public final class LogicalQuerySql {
     }
 
     public String compile(LogicalTable table) {
-        return compile(query.getRoot(), table);
+        return compile(query.getRoot(), table, false);
     }
 
-    private String compile(LogicalQuery.Node node, LogicalTable table) {
+    public String compilePurge(LogicalTable table, long minimumAge) {
+        return "time<=" + (now - minimumAge) + " AND (" + compile(query.getRoot(), table, true) + ")";
+    }
+
+    private String compile(LogicalQuery.Node node, LogicalTable table, boolean purge) {
         switch (node.getOperator()) {
             case TRUE:
                 return "1=1";
             case TERM:
-                return compileTerm(node.getTerm(), table);
+                return compileTerm(node.getTerm(), table, purge);
             case NOT:
-                return "NOT (" + compile(node.getLeft(), table) + ")";
+                return "NOT (" + compile(node.getLeft(), table, purge) + ")";
             case AND:
-                return "(" + compile(node.getLeft(), table) + ") AND (" + compile(node.getRight(), table) + ")";
+                return "(" + compile(node.getLeft(), table, purge) + ") AND (" + compile(node.getRight(), table, purge) + ")";
             case OR:
-                return "(" + compile(node.getLeft(), table) + ") OR (" + compile(node.getRight(), table) + ")";
+                return "(" + compile(node.getLeft(), table, purge) + ") OR (" + compile(node.getRight(), table, purge) + ")";
             default:
                 throw new IllegalArgumentException("Unsupported logical operator");
         }
     }
 
-    private String compileTerm(String rawTerm, LogicalTable table) {
+    private String compileTerm(String rawTerm, LogicalTable table, boolean purge) {
         String term = rawTerm.trim();
         int separator = term.indexOf(':');
         if (separator < 0) {
@@ -86,7 +90,7 @@ public final class LogicalQuerySql {
                 return userPredicate(value, table);
             case "t":
             case "time":
-                return timePredicate(value);
+                return timePredicate(value, purge);
             case "a":
             case "action":
                 return actionPredicate(value, table);
@@ -143,7 +147,7 @@ public final class LogicalQuerySql {
         return joinOr(predicates);
     }
 
-    private String timePredicate(String value) {
+    private String timePredicate(String value, boolean purge) {
         long[] duration = TimeParser.parseTime(new String[] { "lookup", "t:" + value });
         if (duration[0] <= 0) {
             throw new IllegalArgumentException("Invalid time value '" + value + "'");
@@ -155,7 +159,7 @@ public final class LogicalQuerySql {
             long upper = Math.max(oldestBoundary, newestBoundary);
             return "time>" + lower + " AND time<=" + upper;
         }
-        return "time>" + newestBoundary;
+        return (purge ? "time<=" : "time>") + newestBoundary;
     }
 
     private String actionPredicate(String value, LogicalTable table) {
