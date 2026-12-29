@@ -657,24 +657,12 @@ public class PurgeCommand extends Consumer {
                                 }
 
                                 try {
-                                    if (table.equals("entity")) {
-                                        query = purgeFilter.deleteUnreferencedEntities(purgePrefix + "entity", purgePrefix + "block");
-                                        preparedStmt = preparePurgeStatement(connection, query);
-                                        preparedStmt.execute();
-                                        preparedStmt.close();
-                                    }
-                                    else {
-                                        String purgeCondition = purgeFilter.deleteCondition(table, ConfigHandler.prefix);
-                                        if (purgeCondition != null) {
-                                            query = "DELETE FROM " + purgePrefix + table + " WHERE " + purgeCondition;
-                                            preparedStmt = preparePurgeStatement(connection, query);
-                                            preparedStmt.execute();
-                                            preparedStmt.close();
-                                        }
-                                    }
+                                    filterRebuiltSQLiteTable(connection, table, purgePrefix, purgeFilter);
                                 }
                                 catch (Exception e) {
                                     reportPurgeFailure(e);
+                                    abort = true;
+                                    break;
                                 }
                             }
 
@@ -797,36 +785,10 @@ public class PurgeCommand extends Consumer {
                         }
                     }
 
-                    requirePurgeNotCancelled();
-                    String retainedPrefix = ConfigHandler.databaseType.isSQLite() ? purgePrefix : ConfigHandler.prefix;
-                    query = "UPDATE " + retainedPrefix + "entity_spawn SET kill_rowid=NULL WHERE kill_rowid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM " + retainedPrefix + "entity WHERE " + retainedPrefix + "entity.rowid=" + retainedPrefix + "entity_spawn.kill_rowid)";
-                    preparedStmt = preparePurgeStatement(connection, query);
-                    preparedStmt.executeUpdate();
-                    preparedStmt.close();
-
-                    requirePurgeNotCancelled();
-                    query = "UPDATE " + retainedPrefix + "entity_spawn SET block_rowid=NULL WHERE block_rowid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM " + retainedPrefix + "block WHERE " + retainedPrefix + "block.rowid=" + retainedPrefix + "entity_spawn.block_rowid)";
-                    preparedStmt = preparePurgeStatement(connection, query);
-                    preparedStmt.executeUpdate();
-                    preparedStmt.close();
-
-                    requirePurgeNotCancelled();
-                    query = "DELETE FROM " + retainedPrefix + "entity_interaction WHERE NOT EXISTS (SELECT 1 FROM " + retainedPrefix + "entity_spawn WHERE " + retainedPrefix + "entity_spawn.rowid=" + retainedPrefix + "entity_interaction.entity_spawn_rowid)";
-                    preparedStmt = preparePurgeStatement(connection, query);
-                    removed = removed + preparedStmt.executeUpdate();
-                    preparedStmt.close();
-
-                    requirePurgeNotCancelled();
-                    query = "DELETE FROM " + retainedPrefix + "entity_container WHERE NOT EXISTS (SELECT 1 FROM " + retainedPrefix + "entity_spawn WHERE " + retainedPrefix + "entity_spawn.rowid=" + retainedPrefix + "entity_container.entity_spawn_rowid)";
-                    preparedStmt = preparePurgeStatement(connection, query);
-                    removed = removed + preparedStmt.executeUpdate();
-                    preparedStmt.close();
-
-                    requirePurgeNotCancelled();
-                    query = "DELETE FROM " + retainedPrefix + "entity_spawn WHERE removed=1 AND block_rowid IS NULL AND kill_rowid IS NULL AND NOT EXISTS (SELECT 1 FROM " + retainedPrefix + "entity_container WHERE " + retainedPrefix + "entity_container.entity_spawn_rowid=" + retainedPrefix + "entity_spawn.rowid) AND NOT EXISTS (SELECT 1 FROM " + retainedPrefix + "entity_interaction WHERE " + retainedPrefix + "entity_interaction.entity_spawn_rowid=" + retainedPrefix + "entity_spawn.rowid)";
-                    preparedStmt = preparePurgeStatement(connection, query);
-                    removed = removed + preparedStmt.executeUpdate();
-                    preparedStmt.close();
+                    if (!abort) {
+                        String retainedPrefix = ConfigHandler.databaseType.isSQLite() ? purgePrefix : ConfigHandler.prefix;
+                        removed += cleanupPurgedEntityReferences(connection, retainedPrefix);
+                    }
 
                     if (ConfigHandler.databaseType.isMySQL() && optimize) {
                         Chat.sendGlobalMessage(player, Phrase.build(Phrase.PURGE_OPTIMIZING));
@@ -970,6 +932,36 @@ public class PurgeCommand extends Consumer {
         Runnable runnable = new BasicThread();
         Thread thread = new Thread(runnable);
         thread.start();
+    }
+
+    static void filterRebuiltSQLiteTable(Connection connection, String table, String purgePrefix, PurgeFilter filter) throws SQLException, InterruptedException {
+        String query;
+        if (table.equals("entity")) {
+            query = filter.deleteUnreferencedEntities(purgePrefix + "entity", purgePrefix + "block");
+        }
+        else {
+            String condition = filter.deleteCondition(table, ConfigHandler.prefix);
+            if (condition == null) {
+                return;
+            }
+            query = "DELETE FROM " + purgePrefix + table + " WHERE " + condition;
+        }
+        executePurgeUpdate(connection, query);
+    }
+
+    private static long cleanupPurgedEntityReferences(Connection connection, String retainedPrefix) throws SQLException, InterruptedException {
+        executePurgeUpdate(connection, "UPDATE " + retainedPrefix + "entity_spawn SET kill_rowid=NULL WHERE kill_rowid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM " + retainedPrefix + "entity WHERE " + retainedPrefix + "entity.rowid=" + retainedPrefix + "entity_spawn.kill_rowid)");
+        executePurgeUpdate(connection, "UPDATE " + retainedPrefix + "entity_spawn SET block_rowid=NULL WHERE block_rowid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM " + retainedPrefix + "block WHERE " + retainedPrefix + "block.rowid=" + retainedPrefix + "entity_spawn.block_rowid)");
+
+        return executePurgeUpdate(connection, "DELETE FROM " + retainedPrefix + "entity_interaction WHERE NOT EXISTS (SELECT 1 FROM " + retainedPrefix + "entity_spawn WHERE " + retainedPrefix + "entity_spawn.rowid=" + retainedPrefix + "entity_interaction.entity_spawn_rowid)")
+               + executePurgeUpdate(connection, "DELETE FROM " + retainedPrefix + "entity_container WHERE NOT EXISTS (SELECT 1 FROM " + retainedPrefix + "entity_spawn WHERE " + retainedPrefix + "entity_spawn.rowid=" + retainedPrefix + "entity_container.entity_spawn_rowid)")
+               + executePurgeUpdate(connection, "DELETE FROM " + retainedPrefix + "entity_spawn WHERE removed=1 AND block_rowid IS NULL AND kill_rowid IS NULL AND NOT EXISTS (SELECT 1 FROM " + retainedPrefix + "entity_container WHERE " + retainedPrefix + "entity_container.entity_spawn_rowid=" + retainedPrefix + "entity_spawn.rowid) AND NOT EXISTS (SELECT 1 FROM " + retainedPrefix + "entity_interaction WHERE " + retainedPrefix + "entity_interaction.entity_spawn_rowid=" + retainedPrefix + "entity_spawn.rowid)");
+    }
+
+    private static int executePurgeUpdate(Connection connection, String query) throws SQLException, InterruptedException {
+        try (PreparedStatement statement = preparePurgeStatement(connection, query)) {
+            return statement.executeUpdate();
+        }
     }
 
     private static void runLogicalPurge(final CommandSender player, boolean permission, String[] args) {

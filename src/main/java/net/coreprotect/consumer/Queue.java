@@ -28,6 +28,7 @@ import net.coreprotect.CoreProtect;
 import net.coreprotect.bukkit.BukkitAdapter;
 import net.coreprotect.config.Config;
 import net.coreprotect.config.ConfigHandler;
+import net.coreprotect.database.logger.ItemLogger;
 import net.coreprotect.consumer.process.Process;
 import net.coreprotect.listener.block.BlockUtil;
 import net.coreprotect.model.BlockGroup;
@@ -108,7 +109,8 @@ public class Queue {
 
     // The Queue lock keeps ItemTransactionProcess.discard from clearing an item before its generation is registered,
     // and compute keeps the append atomic with the consumer's take in ItemLogger
-    protected static synchronized int addPendingItems(ConcurrentHashMap<String, List<ItemStack>> pendingItems, String id, ItemStack... items) {
+    protected static synchronized int addPendingItems(ConcurrentHashMap<String, List<ItemStack>> pendingItems, String user, Location location, ItemStack... items) {
+        String id = ItemLogger.getLoggingId(user, location);
         pendingItems.compute(id, (key, list) -> {
             List<ItemStack> result = list == null ? new ArrayList<>(items.length) : list;
             Collections.addAll(result, items);

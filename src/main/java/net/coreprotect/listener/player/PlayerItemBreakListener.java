@@ -1,6 +1,5 @@
 package net.coreprotect.listener.player;
 
-import java.util.Locale;
 
 import org.bukkit.Location;
 import org.bukkit.event.EventHandler;
@@ -20,8 +19,7 @@ public final class PlayerItemBreakListener extends Queue implements Listener {
             return;
         }
 
-        String loggingItemId = user.toLowerCase(Locale.ROOT) + "." + location.getBlockX() + "." + location.getBlockY() + "." + location.getBlockZ();
-        int itemId = addPendingItems(ConfigHandler.itemsBreak, loggingItemId, itemStack.clone());
+        int itemId = addPendingItems(ConfigHandler.itemsBreak, user, location, itemStack.clone());
 
         int time = (int) (System.currentTimeMillis() / 1000L) + 1;
         Queue.queueItemTransaction(user, location.clone(), time, 0, itemId);

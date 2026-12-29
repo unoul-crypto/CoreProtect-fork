@@ -2,7 +2,6 @@ package net.coreprotect.listener.player;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -38,25 +37,24 @@ public final class CraftItemListener extends Queue implements Listener {
             return;
         }
 
-        String loggingItemId = user.toLowerCase(Locale.ROOT) + "." + location.getBlockX() + "." + location.getBlockY() + "." + location.getBlockZ();
         int itemId;
         if (action == ItemLogger.ITEM_BUY) {
-            itemId = addPendingItems(ConfigHandler.itemsBuy, loggingItemId, itemStack);
+            itemId = addPendingItems(ConfigHandler.itemsBuy, user, location, itemStack);
         }
         else if (action == ItemLogger.ITEM_SELL) {
-            itemId = addPendingItems(ConfigHandler.itemsSell, loggingItemId, itemStack);
+            itemId = addPendingItems(ConfigHandler.itemsSell, user, location, itemStack);
         }
         else if (action == ItemLogger.ITEM_CREATE) {
-            itemId = addPendingItems(ConfigHandler.itemsCreate, loggingItemId, itemStack);
+            itemId = addPendingItems(ConfigHandler.itemsCreate, user, location, itemStack);
         }
         else if (action == ItemLogger.ITEM_CRAFTED) {
-            itemId = addPendingItems(ConfigHandler.itemsCrafted, loggingItemId, itemStack);
+            itemId = addPendingItems(ConfigHandler.itemsCrafted, user, location, itemStack);
         }
         else if (action == ItemLogger.ITEM_USED_TO_CRAFT) {
-            itemId = addPendingItems(ConfigHandler.itemsUsedToCraft, loggingItemId, itemStack);
+            itemId = addPendingItems(ConfigHandler.itemsUsedToCraft, user, location, itemStack);
         }
         else {
-            itemId = addPendingItems(ConfigHandler.itemsDestroy, loggingItemId, itemStack);
+            itemId = addPendingItems(ConfigHandler.itemsDestroy, user, location, itemStack);
         }
 
         int time = (int) (System.currentTimeMillis() / 1000L) + 1;

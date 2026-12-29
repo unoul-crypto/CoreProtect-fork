@@ -70,6 +70,10 @@ public final class LogicalLookupThread implements Runnable {
 
     @Override
     public void run() {
+        if (!sender.hasPermission("coreprotect.lookup")) {
+            Chat.sendMessage(sender, Color.DARK_AQUA + "CoreProtect " + Color.WHITE + "- " + Phrase.build(Phrase.NO_PERMISSION));
+            return;
+        }
         if (!LookupThrottle.tryAcquire(sender.getName(), 50)) {
             Chat.sendMessage(sender, Color.DARK_AQUA + "CoreProtect " + Color.WHITE + "- " + Phrase.build(Phrase.DATABASE_BUSY));
             return;

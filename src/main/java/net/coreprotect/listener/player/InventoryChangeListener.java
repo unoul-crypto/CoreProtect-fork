@@ -3,7 +3,6 @@ package net.coreprotect.listener.player;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -556,13 +555,12 @@ public final class InventoryChangeListener extends Queue implements Listener {
 
         // Process the enchantment operation
         Location location = player.getLocation();
-        String loggingItemId = player.getName().toLowerCase(Locale.ROOT) + "." + location.getBlockX() + "." + location.getBlockY() + "." + location.getBlockZ();
 
         // Log the input items as removed
-        addPendingItems(ConfigHandler.itemsDestroy, loggingItemId, firstItem.clone(), secondItem.clone());
+        addPendingItems(ConfigHandler.itemsDestroy, player.getName(), location, firstItem.clone(), secondItem.clone());
 
         // Log the output item as created
-        int itemId = addPendingItems(ConfigHandler.itemsCreate, loggingItemId, resultItem.clone());
+        int itemId = addPendingItems(ConfigHandler.itemsCreate, player.getName(), location, resultItem.clone());
 
         int time = (int) (System.currentTimeMillis() / 1000L) + 1;
         Queue.queueItemTransaction(player.getName(), location.clone(), time, 0, itemId);

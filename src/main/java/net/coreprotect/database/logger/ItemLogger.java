@@ -6,6 +6,7 @@ import java.util.Map;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.inventory.ItemStack;
 
 import net.coreprotect.CoreProtect;
@@ -60,8 +61,14 @@ public class ItemLogger {
         }
     }
 
+    public static String getLoggingId(String user, Location location) {
+        World world = location.getWorld();
+        String worldId = world == null ? "" : world.getUID().toString();
+        return user.toLowerCase(Locale.ROOT) + "." + location.getBlockX() + "." + location.getBlockY() + "." + location.getBlockZ() + "." + worldId;
+    }
+
     public static PreparedTransaction prepare(Location location, int offset, String user) {
-        String key = user.toLowerCase(Locale.ROOT) + "." + location.getBlockX() + "." + location.getBlockY() + "." + location.getBlockZ();
+        String key = getLoggingId(user, location);
         ItemStack[][] items = {
                 take(ConfigHandler.itemsPickup, key), take(ConfigHandler.itemsDrop, key),
                 take(ConfigHandler.itemsThrown, key), take(ConfigHandler.itemsShot, key),
