@@ -21,3 +21,9 @@ jobs:
           cache: 'maven'
       - name: Build
         run: mvn -B -DskipTests=false verify
+      - name: Upload plugin JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: CoreProtect-fork
+          path: target/CoreProtect-*.jar
+          if-no-files-found: error
