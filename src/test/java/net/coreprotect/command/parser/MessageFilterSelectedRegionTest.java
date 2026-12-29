@@ -15,6 +15,8 @@ import java.sql.Statement;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import net.coreprotect.command.logical.LogicalQuery;
 import net.coreprotect.command.logical.LogicalQuery.Operator;
@@ -136,21 +138,45 @@ class MessageFilterSelectedRegionTest {
     }
 
     @Test
-    void loadsSqliteRowsUsingExplicitRowIdAlias() throws Exception {
+    void logicalPurgeKeepsRecentRowsEvenWhenAnotherBranchMatches() throws Exception {
+        LogicalQuery query = LogicalQuery.parse(new String[] { "purge", "time:90d", "or", "a:place" });
+        long now = System.currentTimeMillis() / 1000L;
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite::memory:");
+                Statement statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE blocks (time INTEGER, action INTEGER)");
+            statement.execute("INSERT INTO blocks VALUES (" + (now - 120 * 86400L) + ",0),("
+                    + (now - 60 * 86400L) + ",0),(" + (now - 60) + ",1)");
+            String predicate = new LogicalQuerySql(query, connection, null).compilePurge(LogicalTable.BLOCK, 86400);
+            assertEquals(1, statement.executeUpdate("DELETE FROM blocks WHERE " + predicate));
+            try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) AS remaining FROM blocks")) {
+                assertTrue(rows.next());
+                assertEquals(2, rows.getInt("remaining"));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = DatabaseType.class, names = { "SQLITE", "DUCKDB" })
+    void loadsRowsWithExplicitRowIdAndUserAliases(DatabaseType databaseType) throws Exception {
         String previousPrefix = ConfigHandler.prefix;
         DatabaseType previousType = ConfigHandler.databaseType;
         ConfigHandler.prefix = "co_";
-        ConfigHandler.databaseType = DatabaseType.SQLITE;
-        try (Connection connection = DriverManager.getConnection("jdbc:sqlite::memory:");
+        ConfigHandler.databaseType = databaseType;
+        String url = databaseType.isDuckDB() ? "jdbc:duckdb:" : "jdbc:sqlite::memory:";
+        try (Connection connection = DriverManager.getConnection(url);
                 Statement statement = connection.createStatement()) {
-            statement.execute("CREATE TABLE co_block (time INTEGER, user INTEGER, wid INTEGER, x INTEGER, y INTEGER, z INTEGER, type INTEGER, data INTEGER, action INTEGER, rolled_back INTEGER)");
-            statement.execute("INSERT INTO co_block(time,user,wid,x,y,z,type,data,action,rolled_back) VALUES (1,1,1,2,3,4,5,0,1,3)");
+            String userColumn = databaseType.getUserColumn();
+            statement.execute("CREATE TABLE co_block (time INTEGER, " + userColumn + " INTEGER, wid INTEGER, x INTEGER, y INTEGER, z INTEGER, type INTEGER, data INTEGER, action INTEGER, rolled_back INTEGER)");
+            statement.execute("INSERT INTO co_block(time," + userColumn + ",wid,x,y,z,type,data,action,rolled_back) VALUES (1,19,1,2,3,4,5,0,1,3)");
 
             Method load = LogicalLookupThread.class.getDeclaredMethod("load", Statement.class, LogicalTable.class, String.class, int.class);
             load.setAccessible(true);
             List<?> rows = (List<?>) load.invoke(null, statement, LogicalTable.BLOCK, "1=1", -1);
 
             assertEquals(1, rows.size());
+            Field userId = rows.get(0).getClass().getDeclaredField("userId");
+            userId.setAccessible(true);
+            assertEquals(19, userId.getInt(rows.get(0)));
             Field rolledBack = rows.get(0).getClass().getDeclaredField("rolledBack");
             rolledBack.setAccessible(true);
             assertEquals(3, rolledBack.getInt(rows.get(0)));

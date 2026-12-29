@@ -8,8 +8,10 @@ import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
@@ -22,16 +24,19 @@ import net.coreprotect.config.ConfigHandler;
 import net.coreprotect.database.ConsumerEntitySpawnUpdates;
 import net.coreprotect.database.ConsumerWriteBatch;
 import net.coreprotect.database.Database;
+import net.coreprotect.database.DatabaseType;
 import net.coreprotect.database.EntitySpawnUpdateCoordinator;
-import net.coreprotect.utility.DatabaseUtils;
 import net.coreprotect.model.action.LookupActions;
 import net.coreprotect.model.entity.EntityContainerRollbackUpdate;
 import net.coreprotect.model.entity.EntityInteractionOrigin;
 import net.coreprotect.model.entity.EntitySpawnData;
 import net.coreprotect.model.entity.EntitySpawnIdentity;
 import net.coreprotect.model.entity.EntitySpawnRecord;
+import net.coreprotect.model.lookup.EntityLookupContext;
 import net.coreprotect.utility.ErrorReporter;
+import net.coreprotect.utility.EntitySpawnTracking;
 import net.coreprotect.utility.WorldUtils;
+import net.coreprotect.utility.serialize.EntityDataCodec.Kind;
 
 public final class EntitySpawnStatement {
 
@@ -67,6 +72,16 @@ public final class EntitySpawnStatement {
 
     public static void addKillLink(ConsumerWriteBatch batch, String uuid, int killRowId) throws Exception {
         batch.linkEntitySpawnKill(UUID.fromString(uuid), killRowId);
+    }
+
+    public static Integer findRowIdByUuid(Connection connection, UUID uuid) throws SQLException {
+        String query = "SELECT rowid AS id FROM " + ConfigHandler.prefix + "entity_spawn WHERE uuid=? LIMIT 1";
+        try (PreparedStatement statement = connection.prepareStatement(query)) {
+            statement.setString(1, uuid.toString());
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() ? resultSet.getInt("id") : null;
+            }
+        }
     }
 
     public static Map<Integer, EntitySpawnRecord> loadRecords(Connection connection, Collection<Integer> rowIds) throws SQLException {
@@ -178,6 +193,117 @@ public final class EntitySpawnStatement {
         return uuids;
     }
 
+    public static EntityLookupContext loadLookupContext(Connection connection, Location location, Integer[] radius) throws Exception {
+        return loadLookupContext(connection, location, radius, 0L, 0L);
+    }
+
+    public static EntityLookupContext loadLookupContext(Connection connection, Location location, Integer[] radius, long startTime, long endTime) throws Exception {
+        if (location == null || location.getWorld() == null || radius == null) {
+            return EntityLookupContext.legacy(Collections.emptySet(), Collections.emptySet());
+        }
+
+        Map<UUID, EntityLookupContext.Row> rows = new LinkedHashMap<>();
+        Set<UUID> databaseCandidates = new HashSet<>();
+        StringBuilder query = new StringBuilder("SELECT rowid AS id,block_rowid,time,uuid,current_wid,x,y,z,removed FROM ")
+                .append(ConfigHandler.prefix)
+                .append("entity_spawn WHERE current_wid=? AND x>=? AND x<? AND z>=? AND z<?");
+        if (startTime > 0L) {
+            query.append(" AND time>?");
+        }
+        if (endTime > 0L) {
+            query.append(" AND time<=?");
+        }
+
+        int minimumX = Math.floorDiv(radius[1], 16) << 4;
+        int maximumX = (Math.floorDiv(radius[2], 16) << 4) + 16;
+        int minimumZ = Math.floorDiv(radius[5], 16) << 4;
+        int maximumZ = (Math.floorDiv(radius[6], 16) << 4) + 16;
+        try (PreparedStatement statement = connection.prepareStatement(query.toString())) {
+            statement.setInt(1, WorldUtils.getWorldId(location.getWorld().getName()));
+            statement.setInt(2, minimumX);
+            statement.setInt(3, maximumX);
+            statement.setInt(4, minimumZ);
+            statement.setInt(5, maximumZ);
+            int parameterIndex = 6;
+            if (startTime > 0L) {
+                statement.setLong(parameterIndex++, startTime);
+            }
+            if (endTime > 0L) {
+                statement.setLong(parameterIndex, endTime);
+            }
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    EntityLookupContext.Row row = lookupRow(resultSet);
+                    rows.put(row.getUuid(), row);
+                    if (resultSet.getInt("removed") == 0) {
+                        databaseCandidates.add(row.getUuid());
+                    }
+                }
+            }
+        }
+
+        EntitySpawnTracking.LoadedEntityRadius loadedEntities = EntitySpawnTracking.findLoadedEntities(location, radius, databaseCandidates);
+        Set<UUID> missing = new HashSet<>(loadedEntities.getInside());
+        missing.removeAll(rows.keySet());
+        if (!missing.isEmpty()) {
+            for (EntityLookupContext.Row row : loadLookupRows(connection, missing)) {
+                rows.put(row.getUuid(), row);
+            }
+        }
+        return EntityLookupContext.reusable(loadedEntities.getInside(), loadedEntities.getLoadedCandidates(), rows.values());
+    }
+
+    private static List<EntityLookupContext.Row> loadLookupRows(Connection connection, Collection<UUID> uuids) throws SQLException {
+        List<EntityLookupContext.Row> rows = new ArrayList<>();
+        List<UUID> values = new ArrayList<>(uuids);
+        for (int offset = 0; offset < values.size(); offset += SELECT_BATCH_SIZE) {
+            int end = Math.min(offset + SELECT_BATCH_SIZE, values.size());
+            StringJoiner placeholders = new StringJoiner(",");
+            for (int index = offset; index < end; index++) {
+                placeholders.add("?");
+            }
+            String query = "SELECT rowid AS id,block_rowid,time,uuid,current_wid,x,y,z FROM " + ConfigHandler.prefix + "entity_spawn WHERE uuid IN(" + placeholders + ")";
+            try (PreparedStatement statement = connection.prepareStatement(query)) {
+                for (int index = offset; index < end; index++) {
+                    statement.setString(index - offset + 1, values.get(index).toString());
+                }
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    while (resultSet.next()) {
+                        rows.add(lookupRow(resultSet));
+                    }
+                }
+            }
+        }
+        return rows;
+    }
+
+    private static EntityLookupContext.Row lookupRow(ResultSet resultSet) throws SQLException {
+        long blockRowId = resultSet.getLong("block_rowid");
+        Long linkedBlockRowId = resultSet.wasNull() ? null : blockRowId;
+        long time = resultSet.getLong("time");
+        Long lookupTime = resultSet.wasNull() ? null : time;
+        return new EntityLookupContext.Row(
+                resultSet.getInt("id"),
+                linkedBlockRowId,
+                lookupTime,
+                UUID.fromString(resultSet.getString("uuid")),
+                nullableInteger(resultSet, "current_wid"),
+                nullableDouble(resultSet, "x"),
+                nullableDouble(resultSet, "y"),
+                nullableDouble(resultSet, "z")
+        );
+    }
+
+    private static Integer nullableInteger(ResultSet resultSet, String column) throws SQLException {
+        int value = resultSet.getInt(column);
+        return resultSet.wasNull() ? null : value;
+    }
+
+    private static Double nullableDouble(ResultSet resultSet, String column) throws SQLException {
+        double value = resultSet.getDouble(column);
+        return resultSet.wasNull() ? null : value;
+    }
+
     private static void loadRecordBatch(Connection connection, List<Integer> ids, Map<Integer, EntitySpawnRecord> records, boolean byKillRowId) throws SQLException {
         loadRecordBatch(connection, ids, records, byKillRowId, !byKillRowId);
     }
@@ -202,8 +328,7 @@ public final class EntitySpawnStatement {
                     int killRowId = resultSet.getInt("kill_rowid");
                     List<Object> state = null;
                     if (includeState) {
-                        byte[] serializedState = DatabaseUtils.getBytes(resultSet, "data");
-                        state = serializedState == null || serializedState.length == 0 ? null : EntityStatement.deserializeData(serializedState);
+                        state = EntityStatement.readData(resultSet, "data", Kind.ENTITY_SPAWN);
                         if (state != null && state.size() < 4) {
                             state = null;
                         }
@@ -222,7 +347,7 @@ public final class EntitySpawnStatement {
         }
 
         String keyColumn = byRowId ? "rowid" : "uuid";
-        String query = "SELECT rowid AS id,uuid,wid,origin_x,origin_y,origin_z FROM " + ConfigHandler.prefix + "entity_spawn WHERE " + keyColumn + " IN(" + placeholders + ")";
+        String query = "SELECT rowid AS id,uuid,wid,origin_x,origin_y,origin_z,block_rowid FROM " + ConfigHandler.prefix + "entity_spawn WHERE " + keyColumn + " IN(" + placeholders + ")";
         try (PreparedStatement statement = connection.prepareStatement(query)) {
             for (int index = 0; index < ids.size(); index++) {
                 if (byRowId) {
@@ -236,7 +361,7 @@ public final class EntitySpawnStatement {
             List<EntitySpawnIdentity> identities = new ArrayList<>();
             try (ResultSet resultSet = statement.executeQuery()) {
                 while (resultSet.next()) {
-                    identities.add(new EntitySpawnIdentity(resultSet.getInt("id"), UUID.fromString(resultSet.getString("uuid")), resultSet.getInt("wid"), resultSet.getDouble("origin_x"), resultSet.getDouble("origin_y"), resultSet.getDouble("origin_z")));
+                    identities.add(new EntitySpawnIdentity(resultSet.getInt("id"), UUID.fromString(resultSet.getString("uuid")), resultSet.getInt("wid"), resultSet.getDouble("origin_x"), resultSet.getDouble("origin_y"), resultSet.getDouble("origin_z"), resultSet.getObject("block_rowid") != null));
                 }
             }
             return identities;
@@ -245,8 +370,15 @@ public final class EntitySpawnStatement {
 
     public static final class Updates implements ConsumerEntitySpawnUpdates {
 
+        private enum LocationMatch {
+            MISSING,
+            UNCHANGED,
+            CHANGED
+        }
+
         private final ConsumerWriteBatch batch;
         private final PreparedStatement location;
+        private final PreparedStatement currentLocation;
         private final PreparedStatement removed;
         private final PreparedStatement revived;
         private final PreparedStatement rollback;
@@ -263,14 +395,22 @@ public final class EntitySpawnStatement {
         private final PreparedStatement blockStateMatches;
         private final Statement transitionStatement;
         private final EntitySpawnUpdateCoordinator coordinator = new EntitySpawnUpdateCoordinator();
+        private final Set<UUID> processedRemovals = new HashSet<>();
+        private final DatabaseType databaseType;
 
         public Updates(Connection connection) throws Exception {
-            this(connection, null);
+            this(connection, null, ConfigHandler.databaseType);
         }
 
         public Updates(Connection connection, ConsumerWriteBatch batch) throws Exception {
+            this(connection, batch, ConfigHandler.databaseType);
+        }
+
+        public Updates(Connection connection, ConsumerWriteBatch batch, DatabaseType databaseType) throws Exception {
             this.batch = batch;
+            this.databaseType = databaseType;
             location = connection.prepareStatement("UPDATE " + ConfigHandler.prefix + "entity_spawn SET current_wid=?,x=?,y=?,z=?,yaw=?,pitch=? WHERE uuid=? AND removed=0");
+            currentLocation = connection.prepareStatement("SELECT current_wid,x,y,z FROM " + ConfigHandler.prefix + "entity_spawn WHERE uuid=? AND removed=0 LIMIT 2");
             removed = connection.prepareStatement("UPDATE " + ConfigHandler.prefix + "entity_spawn SET current_wid=?,x=?,y=?,z=?,yaw=?,pitch=?,data=NULL,removed=1 WHERE uuid=? AND removed=0");
             revived = connection.prepareStatement("UPDATE " + ConfigHandler.prefix + "entity_spawn SET uuid=?,current_wid=?,x=?,y=?,z=?,yaw=?,pitch=?,data=NULL,removed=0 WHERE uuid=? AND removed=1");
             rollback = connection.prepareStatement("UPDATE " + ConfigHandler.prefix + "entity_spawn SET current_wid=?,x=?,y=?,z=?,yaw=?,pitch=?,data=?,kill_rowid=NULL,removed=1 WHERE rowid=?");
@@ -281,7 +421,7 @@ public final class EntitySpawnStatement {
             compositeRestore = connection.prepareStatement("UPDATE " + ConfigHandler.prefix + "entity_spawn SET data=NULL,removed=1 WHERE rowid=? AND kill_rowid=?");
             blockState = connection.prepareStatement("UPDATE " + ConfigHandler.prefix + "block SET rolled_back=? WHERE rowid=? AND action=?");
             exists = connection.prepareStatement("SELECT 1 FROM " + ConfigHandler.prefix + "entity_spawn WHERE uuid=? AND removed=0 LIMIT 1");
-            identity = connection.prepareStatement("SELECT rowid AS id,wid,origin_x,origin_y,origin_z FROM " + ConfigHandler.prefix + "entity_spawn WHERE uuid=? LIMIT 2");
+            identity = connection.prepareStatement("SELECT rowid AS id,wid,origin_x,origin_y,origin_z,block_rowid FROM " + ConfigHandler.prefix + "entity_spawn WHERE uuid=? LIMIT 2");
             trackingRowExists = connection.prepareStatement("SELECT 1 FROM " + ConfigHandler.prefix + "entity_spawn WHERE rowid=? LIMIT 1");
             trackingKillStateMatches = connection.prepareStatement("SELECT uuid,removed FROM " + ConfigHandler.prefix + "entity_spawn WHERE rowid=? AND kill_rowid=? LIMIT 1");
             blockStateMatches = connection.prepareStatement("SELECT 1 FROM " + ConfigHandler.prefix + "block WHERE rowid=? AND action=? AND rolled_back=? LIMIT 1");
@@ -291,6 +431,9 @@ public final class EntitySpawnStatement {
         public EntitySpawnIdentity apply(EntitySpawnData data) {
             if (!coordinator.begin(data)) {
                 return null;
+            }
+            if (data.getOperation() != EntitySpawnData.Operation.REMOVED) {
+                clearProcessedRemovals();
             }
             EntitySpawnIdentity createdIdentity = null;
             try {
@@ -304,13 +447,19 @@ public final class EntitySpawnStatement {
                         }
                         break;
                     case LOCATION:
-                        setLocation(location, data.getLocation(), 1);
-                        location.setString(7, data.getUuid().toString());
-                        if (location.executeUpdate() > 0 || exists(data.getUuid())) {
-                            coordinator.locationFound(data);
+                        Location targetLocation = data.getLocation();
+                        int worldId = WorldUtils.getWorldId(targetLocation.getWorld().getName());
+                        LocationMatch match = matchActiveLocation(data.getUuid(), worldId, targetLocation);
+                        if (match == LocationMatch.MISSING) {
+                            coordinator.locationMissing(data);
                         }
                         else {
-                            coordinator.locationMissing(data);
+                            if (match == LocationMatch.CHANGED) {
+                                setLocation(location, worldId, targetLocation, 1);
+                                location.setString(7, data.getUuid().toString());
+                                location.executeUpdate();
+                            }
+                            coordinator.locationFound(data);
                         }
                         break;
                     case REMOVED:
@@ -364,12 +513,14 @@ public final class EntitySpawnStatement {
             }
             catch (Exception e) {
                 coordinator.failed(data);
+                clearProcessedRemovals();
                 Database.handleWriteFailure(e);
             }
             return createdIdentity;
         }
 
         public void applyCombined(EntityContainerRollbackUpdate update, Database.SavepointOperation rowUpdate) {
+            clearProcessedRemovals();
             EntitySpawnData data = update.getTransition();
             int trackingRowId = data.getTrackingRowId();
             coordinator.beginCombined(update);
@@ -393,6 +544,7 @@ public final class EntitySpawnStatement {
         }
 
         public void identityFound(UUID uuid) {
+            clearProcessedRemovals();
             coordinator.entityFound(uuid);
         }
 
@@ -432,7 +584,7 @@ public final class EntitySpawnStatement {
                 byte[] serializedState = data.getState();
                 Location rollbackLocation = data.getLocation();
                 setLocation(rollback, rollbackLocation, 1);
-                setNullableBytes(rollback, 7, serializedState);
+                setNullableData(rollback, 7, serializedState);
                 rollback.setInt(8, data.getTrackingRowId());
                 requireTrackingUpdate(rollback.executeUpdate(), data.getTrackingRowId(), "entity spawn tracking rollback");
                 updateBlockState(data.getBlockRowId(), data.getRolledBack(), LookupActions.ENTITY_SPAWN);
@@ -490,7 +642,7 @@ public final class EntitySpawnStatement {
         private void applyCompositeRollback(EntitySpawnData data) throws Exception {
             Database.executeSavepoint(transitionStatement, "entity_spawn_composite_transition", () -> {
                 setLocation(compositeRollback, data.getLocation(), 1);
-                setNullableBytes(compositeRollback, 7, data.getState());
+                setNullableData(compositeRollback, 7, data.getState());
                 compositeRollback.setInt(8, data.getTrackingRowId());
                 compositeRollback.setInt(9, data.getKillRowId());
                 requireTrackingKillUpdate(compositeRollback.executeUpdate(), data.getTrackingRowId(), data.getKillRowId(), true, null, "tracked entity composite rollback");
@@ -503,17 +655,25 @@ public final class EntitySpawnStatement {
         private EntitySpawnIdentity remove(EntitySpawnData data) throws Exception {
             setLocation(removed, data.getLocation(), 1);
             removed.setString(7, data.getUuid().toString());
+            boolean cacheRemoval = batch != null && databaseType.isDuckDB() && !identity.getConnection().getAutoCommit();
+            if (cacheRemoval && processedRemovals.contains(data.getUuid())) {
+                return null;
+            }
             int updated = removed.executeUpdate();
             if (updated > 1) {
                 throw new SQLException("Entity removal matched multiple active tracking rows: " + data.getUuid());
             }
-            if (updated == 1 || loadIdentity(data.getUuid()) != null) {
-                return null;
+            EntitySpawnIdentity createdIdentity = null;
+            if (updated != 1 && loadIdentity(data.getUuid()) == null) {
+                if (batch == null) {
+                    throw new SQLException("Entity removal cannot create a terminal tracking row without a consumer write batch");
+                }
+                createdIdentity = insertTerminalIdentity(batch, data);
             }
-            if (batch == null) {
-                throw new SQLException("Entity removal cannot create a terminal tracking row without a consumer write batch");
+            if (cacheRemoval) {
+                processedRemovals.add(data.getUuid());
             }
-            return insertTerminalIdentity(batch, data);
+            return createdIdentity;
         }
 
         private void updateBlockState(long blockRowId, int rolledBack, int action) throws Exception {
@@ -540,7 +700,11 @@ public final class EntitySpawnStatement {
         }
 
         private void setLocation(PreparedStatement statement, Location value, int offset) throws Exception {
-            statement.setInt(offset, WorldUtils.getWorldId(value.getWorld().getName()));
+            setLocation(statement, WorldUtils.getWorldId(value.getWorld().getName()), value, offset);
+        }
+
+        private void setLocation(PreparedStatement statement, int worldId, Location value, int offset) throws Exception {
+            statement.setInt(offset, worldId);
             statement.setDouble(offset + 1, value.getX());
             statement.setDouble(offset + 2, value.getY());
             statement.setDouble(offset + 3, value.getZ());
@@ -548,7 +712,32 @@ public final class EntitySpawnStatement {
             statement.setFloat(offset + 5, value.getPitch());
         }
 
-        private void setNullableBytes(PreparedStatement statement, int index, byte[] value) throws Exception {
+        private LocationMatch matchActiveLocation(UUID uuid, int worldId, Location value) throws Exception {
+            currentLocation.setString(1, uuid.toString());
+            try (ResultSet resultSet = currentLocation.executeQuery()) {
+                if (!resultSet.next()) {
+                    return LocationMatch.MISSING;
+                }
+                int storedWorldId = resultSet.getInt(1);
+                boolean hasWorld = !resultSet.wasNull();
+                double storedX = resultSet.getDouble(2);
+                boolean hasX = !resultSet.wasNull();
+                double storedY = resultSet.getDouble(3);
+                boolean hasY = !resultSet.wasNull();
+                double storedZ = resultSet.getDouble(4);
+                boolean hasZ = !resultSet.wasNull();
+                if (!resultSet.next() && hasWorld && hasX && hasY && hasZ
+                        && storedWorldId == worldId
+                        && Location.locToBlock(storedX) == value.getBlockX()
+                        && Location.locToBlock(storedY) == value.getBlockY()
+                        && Location.locToBlock(storedZ) == value.getBlockZ()) {
+                    return LocationMatch.UNCHANGED;
+                }
+                return LocationMatch.CHANGED;
+            }
+        }
+
+        private void setNullableData(PreparedStatement statement, int index, byte[] value) throws Exception {
             if (value == null) {
                 statement.setNull(index, Types.BLOB);
             }
@@ -570,7 +759,7 @@ public final class EntitySpawnStatement {
                 if (!resultSet.next()) {
                     return null;
                 }
-                EntitySpawnIdentity value = new EntitySpawnIdentity(resultSet.getInt("id"), uuid, resultSet.getInt("wid"), resultSet.getDouble("origin_x"), resultSet.getDouble("origin_y"), resultSet.getDouble("origin_z"));
+                EntitySpawnIdentity value = new EntitySpawnIdentity(resultSet.getInt("id"), uuid, resultSet.getInt("wid"), resultSet.getDouble("origin_x"), resultSet.getDouble("origin_y"), resultSet.getDouble("origin_z"), resultSet.getObject("block_rowid") != null);
                 if (resultSet.next()) {
                     throw new SQLException("Entity UUID resolves to multiple tracking rows: " + uuid);
                 }
@@ -606,11 +795,23 @@ public final class EntitySpawnStatement {
         }
 
         public void afterCommit(boolean committed) {
+            clearProcessedRemovals();
             coordinator.afterCommit(committed);
         }
 
+        @Override
+        public void afterRetain() {
+            clearProcessedRemovals();
+            coordinator.afterRetain();
+        }
+
         public void afterDiscard() {
+            clearProcessedRemovals();
             coordinator.afterDiscard();
+        }
+
+        public void clearProcessedRemovals() {
+            processedRemovals.clear();
         }
 
         @Override
@@ -618,6 +819,7 @@ public final class EntitySpawnStatement {
             afterCommit(false);
             coordinator.clearDeferred();
             location.close();
+            currentLocation.close();
             removed.close();
             revived.close();
             rollback.close();
