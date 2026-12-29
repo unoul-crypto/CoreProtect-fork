@@ -158,12 +158,9 @@ public class LookupCommand {
             Chat.sendMessage(player, Color.DARK_AQUA + "CoreProtect " + Color.WHITE + "- " + Phrase.build(Phrase.INVALID_RADIUS));
             return;
         }
-        if (ConfigHandler.lookupThrottle.get(player.getName()) != null) {
-            Object[] lookupThrottle = ConfigHandler.lookupThrottle.get(player.getName());
-            if ((boolean) lookupThrottle[0] || ((System.currentTimeMillis() - (long) lookupThrottle[1])) < 50) {
-                Chat.sendMessage(player, Color.DARK_AQUA + "CoreProtect " + Color.WHITE + "- " + Phrase.build(Phrase.DATABASE_BUSY));
-                return;
-            }
+        if (isLookupBusy(playerName)) {
+            Chat.sendMessage(player, new ChatMessage(Phrase.build(Phrase.DATABASE_BUSY)).build());
+            return;
         }
         boolean textLookup = argAction.contains(LookupActions.CHAT) || argAction.contains(LookupActions.COMMAND)
                 || argAction.contains(LookupActions.SESSION) || argAction.contains(LookupActions.USERNAME) || argAction.contains(LookupActions.SIGN);
@@ -356,35 +353,43 @@ public class LookupCommand {
                 int wid = 0;
 
                 if (type == 5) {
-                    String[] data = savedCommand.split("\\.");
-                    near = data.length > 11 && Boolean.parseBoolean(data[11]);
-                    x = Integer.parseInt(data[0]);
-                    y = Integer.parseInt(data[1]);
-                    z = Integer.parseInt(data[2]);
-                    wid = Integer.parseInt(data[3]);
-                    timeStart = Long.parseLong(data[4]);
-                    timeEnd = Long.parseLong(data[5]);
-                    argNoisy = Integer.parseInt(data[6]);
-                    argExcluded = Integer.parseInt(data[7]);
-                    argRestricted = Integer.parseInt(data[8]);
-                    argWid = Integer.parseInt(data[9]);
-                    if (defaultRe) {
-                        re = Integer.parseInt(data[10]);
-                    }
+                    // The lookup worker acquires this monitor before publishing a new page's state.
+                    synchronized (ConfigHandler.lookupThrottle) {
+                        if (isLookupBusy(playerName) || ConfigHandler.lookupType.getOrDefault(playerName, 0) != 5
+                                || savedCommand != ConfigHandler.lookupCommand.get(playerName)) {
+                            Chat.sendMessage(player, new ChatMessage(Phrase.build(Phrase.DATABASE_BUSY)).build());
+                            return;
+                        }
+                        String[] data = savedCommand.split("\\.");
+                        near = data.length > 11 && Boolean.parseBoolean(data[11]);
+                        x = Integer.parseInt(data[0]);
+                        y = Integer.parseInt(data[1]);
+                        z = Integer.parseInt(data[2]);
+                        wid = Integer.parseInt(data[3]);
+                        timeStart = Long.parseLong(data[4]);
+                        timeEnd = Long.parseLong(data[5]);
+                        argNoisy = Integer.parseInt(data[6]);
+                        argExcluded = Integer.parseInt(data[7]);
+                        argRestricted = Integer.parseInt(data[8]);
+                        argWid = Integer.parseInt(data[9]);
+                        if (defaultRe) {
+                            re = Integer.parseInt(data[10]);
+                        }
 
-                    rollbackusers = ConfigHandler.lookupUlist.get(player.getName());
-                    argBlocks = ConfigHandler.lookupBlist.get(player.getName());
-                    argExclude = ConfigHandler.lookupElist.get(player.getName());
-                    argExcludeUsers = ConfigHandler.lookupEUserlist.get(player.getName());
-                    argAction = ConfigHandler.lookupAlist.get(player.getName());
-                    argEntityActionFilter = ConfigHandler.lookupEntityActionFilter.getOrDefault(player.getName(), EntityActionFilter.DEFAULT);
-                    argFilters = ConfigHandler.lookupFlist.getOrDefault(player.getName(), Collections.emptyList());
-                    argRadius = ConfigHandler.lookupRadius.get(player.getName());
-                    ts = ConfigHandler.lookupTime.get(player.getName());
-                    outputMode = ConfigHandler.lookupOutputMode.getOrDefault(player.getName(), LookupOutputMode.DETAIL);
-                    rollbackState = ConfigHandler.lookupRollbackState.getOrDefault(player.getName(), LookupRollbackState.ANY);
-                    startTime = 1;
-                    endTime = 0;
+                        rollbackusers = ConfigHandler.lookupUlist.get(player.getName());
+                        argBlocks = ConfigHandler.lookupBlist.get(player.getName());
+                        argExclude = ConfigHandler.lookupElist.get(player.getName());
+                        argExcludeUsers = ConfigHandler.lookupEUserlist.get(player.getName());
+                        argAction = ConfigHandler.lookupAlist.get(player.getName());
+                        argEntityActionFilter = ConfigHandler.lookupEntityActionFilter.getOrDefault(player.getName(), EntityActionFilter.DEFAULT);
+                        argFilters = ConfigHandler.lookupFlist.getOrDefault(player.getName(), Collections.emptyList());
+                        argRadius = ConfigHandler.lookupRadius.get(player.getName());
+                        ts = ConfigHandler.lookupTime.get(player.getName());
+                        outputMode = ConfigHandler.lookupOutputMode.getOrDefault(player.getName(), LookupOutputMode.DETAIL);
+                        rollbackState = ConfigHandler.lookupRollbackState.getOrDefault(player.getName(), LookupRollbackState.ANY);
+                        startTime = 1;
+                        endTime = 0;
+                    }
                 }
                 else {
                     if (lo != null) {
@@ -530,6 +535,11 @@ public class LookupCommand {
                 && player.hasPermission("coreprotect.lookup.click")
                 && player.hasPermission("coreprotect.lookup.kill")
                 && player.hasPermission("coreprotect.lookup.spawn");
+    }
+
+    private static boolean isLookupBusy(String playerName) {
+        Object[] state = ConfigHandler.lookupThrottle.get(playerName);
+        return state != null && ((boolean) state[0] || System.currentTimeMillis() - (long) state[1] < 50);
     }
 
     private static boolean isPageLookup(String[] args) {
