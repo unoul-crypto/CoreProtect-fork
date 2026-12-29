@@ -23,6 +23,7 @@ import org.bukkit.command.CommandSender;
 
 import com.google.common.base.Strings;
 
+import net.coreprotect.command.logical.LogicalQueryRegistry;
 import net.coreprotect.config.ConfigHandler;
 import net.coreprotect.database.Database;
 import net.coreprotect.database.Lookup;
@@ -90,8 +91,9 @@ public class StandardLookupThread implements Runnable {
     private final String rtime;
     private final LookupOutputMode outputMode;
     private final LookupRollbackState rollbackState;
+    private final boolean near;
 
-    public StandardLookupThread(CommandSender player, Command command, List<String> rollbackUsers, List<Object> blockList, Map<Object, Boolean> excludedBlocks, List<String> excludedUsers, List<Integer> actions, EntityActionFilter entityActionFilter, List<String> messageFilters, Integer[] radius, Location location, int x, int y, int z, int worldId, int argWorldId, long timeStart, long timeEnd, int noisy, int excluded, int restricted, int page, int displayResults, int typeLookup, String rtime, LookupOutputMode outputMode, LookupRollbackState rollbackState) {
+    public StandardLookupThread(CommandSender player, Command command, List<String> rollbackUsers, List<Object> blockList, Map<Object, Boolean> excludedBlocks, List<String> excludedUsers, List<Integer> actions, EntityActionFilter entityActionFilter, List<String> messageFilters, Integer[] radius, Location location, int x, int y, int z, int worldId, int argWorldId, long timeStart, long timeEnd, int noisy, int excluded, int restricted, int page, int displayResults, int typeLookup, String rtime, LookupOutputMode outputMode, LookupRollbackState rollbackState, boolean near) {
         this.player = player;
         this.command = command;
         this.rollbackUsers = rollbackUsers;
@@ -119,6 +121,7 @@ public class StandardLookupThread implements Runnable {
         this.rtime = rtime;
         this.outputMode = outputMode;
         this.rollbackState = rollbackState;
+        this.near = near;
     }
 
     @Override
@@ -139,14 +142,15 @@ public class StandardLookupThread implements Runnable {
 
         try (Connection connection = Database.getConnection(true)) {
             List<String> uuidList = new ArrayList<>();
-            Integer entityContainerId = actions.contains(5) ? ConfigHandler.lookupEntityContainer.get(player.getName()) : null;
+            Integer entityContainerId = actions.contains(LookupActions.INSPECT_CONTAINER) ? ConfigHandler.lookupEntityContainer.get(player.getName()) : null;
             ConfigHandler.lookupEntityInteraction.remove(player.getName());
-            if (!actions.contains(5)) {
+            if (!actions.contains(LookupActions.INSPECT_CONTAINER)) {
                 ConfigHandler.lookupEntityContainer.remove(player.getName());
             }
             Location finalLocation = location;
             boolean exists = false;
-            String bc = x + "." + y + "." + z + "." + worldId + "." + timeStart + "." + timeEnd + "." + noisy + "." + excluded + "." + restricted + "." + argWorldId + "." + displayResults;
+            String bc = x + "." + y + "." + z + "." + worldId + "." + timeStart + "." + timeEnd + "." + noisy + "." + excluded + "." + restricted + "." + argWorldId + "." + displayResults + "." + near;
+            LogicalQueryRegistry.remove(player.getName());
             ConfigHandler.lookupCommand.put(player.getName(), bc);
             ConfigHandler.lookupPage.put(player.getName(), page);
             ConfigHandler.lookupTime.put(player.getName(), rtime);
@@ -580,7 +584,7 @@ public class StandardLookupThread implements Runnable {
                                 Phrase phrase = Phrase.LOOKUP_BLOCK;
                                 String selector = Selector.FIRST;
                                 String action = "a:block";
-                                if (actions.contains(LookupActions.CONTAINER) || actions.contains(5) || actions.contains(LookupActions.ITEM) || amount > -1) {
+                                if (actions.contains(LookupActions.CONTAINER) || actions.contains(LookupActions.INSPECT_CONTAINER) || actions.contains(LookupActions.ITEM) || amount > -1) {
                                     byte[] metadata = data[11] == null ? null : data[11].getBytes(StandardCharsets.ISO_8859_1);
                                     String tooltip = ItemUtils.getEnchantments(metadata, dtype, amount);
                                     Integer itemId = ItemUtils.makeGivableItem(ItemUtils.getItemStack(metadata, dtype, amount));

@@ -1,6 +1,5 @@
 package net.coreprotect.listener.player;
 
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -38,8 +37,7 @@ public final class PlayerDropItemListener extends Queue implements Listener {
             return;
         }
 
-        String loggingItemId = user.toLowerCase(Locale.ROOT) + "." + location.getBlockX() + "." + location.getBlockY() + "." + location.getBlockZ();
-        int itemId = addPendingItems(ConfigHandler.itemsDrop, loggingItemId, itemStack.clone());
+        int itemId = addPendingItems(ConfigHandler.itemsDrop, user, location, itemStack.clone());
 
         int time = (int) (System.currentTimeMillis() / 1000L) + 1;
         Queue.queueItemTransaction(user, location.clone(), time, 0, itemId);

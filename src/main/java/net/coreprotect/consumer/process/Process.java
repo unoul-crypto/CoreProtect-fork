@@ -23,6 +23,7 @@ import org.bukkit.Material;
 
 import net.coreprotect.config.Config;
 import net.coreprotect.config.ConfigHandler;
+import net.coreprotect.database.logger.ItemLogger;
 import net.coreprotect.consumer.Consumer;
 import net.coreprotect.consumer.Queue;
 import net.coreprotect.database.ConsumerEntitySpawnUpdates;
@@ -1128,7 +1129,7 @@ public class Process {
         }
         Material type = data[2] instanceof Material ? (Material) data[2] : null;
         String candidate = action == CONTAINER_TRANSACTION ? HopperTransactionUtils.getLoggingId(userData[0], type, location)
-                : ItemTransactionProcess.getLoggingId(userData[0], location);
+                : ItemLogger.getLoggingId(userData[0], location);
         return loggingId.equals(candidate) ? (Integer) data[6] : null;
     }
 

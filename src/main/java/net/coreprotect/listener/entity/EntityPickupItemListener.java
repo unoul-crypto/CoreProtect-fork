@@ -1,6 +1,5 @@
 package net.coreprotect.listener.entity;
 
-import java.util.Locale;
 
 import org.bukkit.Location;
 import org.bukkit.entity.EntityType;
@@ -23,8 +22,7 @@ public final class EntityPickupItemListener extends Queue implements Listener {
             return;
         }
 
-        String loggingItemId = player.getName().toLowerCase(Locale.ROOT) + "." + location.getBlockX() + "." + location.getBlockY() + "." + location.getBlockZ();
-        int itemId = addPendingItems(ConfigHandler.itemsPickup, loggingItemId, itemStack.clone());
+        int itemId = addPendingItems(ConfigHandler.itemsPickup, player.getName(), location, itemStack.clone());
 
         int time = (int) (System.currentTimeMillis() / 1000L) + 1;
         Queue.queueItemTransaction(player.getName(), location.clone(), time, 0, itemId);

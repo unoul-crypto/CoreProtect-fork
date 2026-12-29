@@ -3,7 +3,6 @@ package net.coreprotect.listener.player;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -391,13 +390,12 @@ public final class ExternalInventoryChangeTracker extends Queue implements Liste
             return;
         }
 
-        String loggingItemId = user.toLowerCase(Locale.ROOT) + "." + location.getBlockX() + "." + location.getBlockY() + "." + location.getBlockZ();
         int itemId = 0;
         if (!added.isEmpty()) {
-            itemId = addPendingItems(ConfigHandler.itemsExternalAdd, loggingItemId, added.toArray(new ItemStack[0]));
+            itemId = addPendingItems(ConfigHandler.itemsExternalAdd, user, location, added.toArray(new ItemStack[0]));
         }
         if (!removed.isEmpty()) {
-            itemId = addPendingItems(ConfigHandler.itemsExternalRemove, loggingItemId, removed.toArray(new ItemStack[0]));
+            itemId = addPendingItems(ConfigHandler.itemsExternalRemove, user, location, removed.toArray(new ItemStack[0]));
         }
         int time = (int) (System.currentTimeMillis() / 1000L) + 1;
         Queue.queueItemTransaction(user, location.clone(), time, 0, itemId);

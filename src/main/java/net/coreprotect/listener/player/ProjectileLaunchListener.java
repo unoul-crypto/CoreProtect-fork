@@ -3,7 +3,6 @@ package net.coreprotect.listener.player;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
@@ -33,7 +32,6 @@ public final class ProjectileLaunchListener extends Queue implements Listener {
             return;
         }
 
-        String loggingItemId = user.toLowerCase(Locale.ROOT) + "." + location.getBlockX() + "." + location.getBlockY() + "." + location.getBlockZ();
 
         itemStack = itemStack.clone();
         if (amount > 0) {
@@ -42,10 +40,10 @@ public final class ProjectileLaunchListener extends Queue implements Listener {
 
         int itemId;
         if (action == ItemLogger.ITEM_SHOOT) {
-            itemId = addPendingItems(ConfigHandler.itemsShot, loggingItemId, itemStack);
+            itemId = addPendingItems(ConfigHandler.itemsShot, user, location, itemStack);
         }
         else {
-            itemId = addPendingItems(ConfigHandler.itemsThrown, loggingItemId, itemStack);
+            itemId = addPendingItems(ConfigHandler.itemsThrown, user, location, itemStack);
         }
 
         int time = (int) (System.currentTimeMillis() / 1000L) + delay;
